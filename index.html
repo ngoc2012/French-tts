@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phonon FR TTS</title>
+<script>
+  // Apply saved theme before paint; dark is the default.
+  document.documentElement.dataset.theme = localStorage.getItem('theme') || 'dark';
+</script>
+<style>
+  :root {
+    --bg: #121212; --card: #1c1c1c; --border: #333; --line: #2a2a2a;
+    --text: #e6e6e6; --muted: #8a8a8a; --input-border: #444; --placeholder: #6b6b6b;
+    --btn: #2a2a2a; --btn-hover: #343434; --status: #b0b0b0; --err: #ff6b6b;
+    color-scheme: dark;
+  }
+  [data-theme="light"] {
+    --bg: #ffffff; --card: #f7f7f7; --border: #ddd; --line: #eee;
+    --text: #222222; --muted: #777777; --input-border: #bbb; --placeholder: #999999;
+    --btn: #eeeeee; --btn-hover: #e2e2e2; --status: #555555; --err: #bb0000;
+    color-scheme: light;
+  }
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: var(--text); background: var(--bg); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  h1 { font-size: 1.4rem; margin-bottom: .2rem; }
+  h2 { font-size: 1.1rem; margin-top: 2rem; }
+  .muted { color: var(--muted); font-size: .9rem; }
+  .card { border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1rem 0; background: var(--card); }
+  textarea, input, select { font: inherit; padding: .5rem; box-sizing: border-box; background: var(--bg); color: var(--text); border: 1px solid var(--input-border); border-radius: 6px; }
+  textarea { width: 100%; min-height: 110px; }
+  input, select { padding: .4rem; }
+  .row { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
+  textarea::placeholder, input::placeholder { color: var(--placeholder); }
+  button { font: inherit; padding: .4rem .9rem; cursor: pointer; background: var(--btn); color: var(--text); border: 1px solid var(--input-border); border-radius: 6px; }
+  button:hover:not(:disabled) { background: var(--btn-hover); }
+  button:disabled { opacity: .5; cursor: default; }
+  .item { border-top: 1px solid var(--line); padding: .7rem 0; }
+  .who { font-weight: 600; }
+  .meta { color: var(--muted); font-size: .85rem; }
+  .item p { margin: .3rem 0; white-space: pre-wrap; }
+  audio { width: 100%; margin-top: .4rem; }
+  .status { margin-left: .7rem; color: var(--status); }
+  .err { color: var(--err); margin-left: .5rem; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Phonon — synthèse vocale française</h1>
+  <button id="theme" type="button"></button>
+</div>
+<div id="who" class="muted"></div>
+
+<div id="login" class="card" hidden>
+  <p>Choose a name (no password). It is saved in a cookie.</p>
+  <input id="name" maxlength="32" placeholder="Your name">
+  <button id="enter">Enter</button>
+  <span id="login-err" class="err"></span>
+</div>
+
+<div id="app" hidden>
+  <div class="card">
+    <div class="row">
+      <label for="voice" class="muted">Voice</label>
+      <select id="voice"></select>
+    </div>
+    <textarea id="text" maxlength="1000" placeholder="Écrivez du texte en français…"></textarea>
+    <div style="margin-top: .5rem">
+      <button id="speak">Generate</button>
+      <button id="logout">Change name</button>
+      <span id="status" class="status"></span>
+    </div>
+    <audio id="player" controls hidden></audio>
+  </div>
+
+  <h2>History (everyone)</h2>
+  <div id="history"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let me = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  e.className = cls;
+  e.textContent = text;
+  return e;
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+function show() {
+  $('login').hidden = !!me;
+  $('app').hidden = !me;
+  $('who').textContent = me ? `Signed in as ${me}` : '';
+}
+
+function paintThemeButton() {
+  const dark = document.documentElement.dataset.theme !== 'light';
+  $('theme').textContent = dark ? '☀ Light' : '☾ Dark';
+}
+$('theme').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('theme', next);
+  paintThemeButton();
+};
+paintThemeButton();
+
+async function loadHistory() {
+  const items = await api('/api/history');
+  const box = $('history');
+  box.replaceChildren();
+  if (!items.length) { box.textContent = 'No audio yet.'; return; }
+  for (const it of items) {
+    const div = document.createElement('div');
+    div.className = 'item';
+    const audio = document.createElement('audio');
+    audio.controls = true;
+    audio.preload = 'none';
+    audio.src = `/audio/${it.id}.wav`;
+    // Entries made before voices existed were all Augustin.
+    div.append(el('div', 'who', it.user), el('div', 'meta', `${it.created} · ${it.voice || 'Augustin'} · ${it.seconds}s`),
+               el('p', '', it.text), audio);
+    box.append(div);
+  }
+}
+
+$('enter').onclick = async () => {
+  $('login-err').textContent = '';
+  try {
+    me = (await api('/api/login', { method: 'POST', body: JSON.stringify({ username: $('name').value }) })).username;
+    show();
+    loadHistory();
+  } catch (e) { $('login-err').textContent = e.message; }
+};
+$('name').onkeydown = e => { if (e.key === 'Enter') $('enter').click(); };
+
+$('logout').onclick = async () => {
+  await api('/api/logout', { method: 'POST' });
+  me = null;
+  show();
+};
+
+$('speak').onclick = async () => {
+  const text = $('text').value.trim();
+  if (!text) return;
+  $('speak').disabled = true;
+  $('status').textContent = 'Generating…';
+  try {
+    const e = await api('/api/tts', { method: 'POST', body: JSON.stringify({ text, voice: $('voice').value }) });
+    $('player').src = `/audio/${e.id}.wav`;
+    $('player').hidden = false;
+    $('player').play().catch(() => {});
+    $('status').textContent = `Done (${e.seconds}s)`;
+    loadHistory();
+  } catch (e) {
+    $('status').textContent = e.message;
+  } finally {
+    $('speak').disabled = false;
+  }
+};
+
+async function loadVoices() {
+  const { voices, default: def } = await api('/api/voices');
+  const sel = $('voice');
+  for (const v of voices) {
+    const o = document.createElement('option');
+    o.value = o.textContent = v;
+    sel.append(o);
+  }
+  sel.value = def;
+}
+
+async function init() {
+  loadVoices().catch(() => {});
+  me = (await api('/api/me')).username;
+  show();
+  if (me) loadHistory();
+}
+setInterval(() => { if (me) loadHistory().catch(() => {}); }, 15000);
+init();
+</script>
+</body>
+</html>
