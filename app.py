@@ -19,7 +19,6 @@ VOICES = sorted([  # French voices from the ptts catalog
     "Augustin", "Arnaud", "Baptiste", "Coralie", "Hélène", "Jules", "Lilou", "Lucien",
     "Maëlys", "Marius", "Ninon", "Noémie", "Orianne", "Solène", "Tiphaine",
 ])
-MAX_CHARS = 1000
 NAME_RE = re.compile(r"^[\w .-]{1,32}$")  # \w keeps accented letters
 
 AUDIO.mkdir(parents=True, exist_ok=True)
@@ -88,8 +87,6 @@ def tts_create():
     text = (body.get("text") or "").strip()
     if not text:
         return jsonify(error="Empty text"), 400
-    if len(text) > MAX_CHARS:
-        return jsonify(error=f"Max {MAX_CHARS} characters"), 400
     voice = body.get("voice") or VOICE
     if voice not in VOICES:
         return jsonify(error="Unknown voice"), 400
