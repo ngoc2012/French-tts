@@ -218,22 +218,16 @@ $('speak').onclick = async () => {
     if (playPromise) playPromise.catch(() => {});
     $('status').textContent = 'Streaming…';
 
-    const done = new Promise((resolve) => {
-      const cleanup = () => {
-        player.removeEventListener('ended', onEnded);
-        player.removeEventListener('error', onError);
-      };
-      const onEnded = () => { cleanup(); resolve('ended'); };
-      const onError = () => { cleanup(); resolve('error'); };
-      player.addEventListener('ended', onEnded);
-      player.addEventListener('error', onError);
-    });
-
-    const result = await done;
-    if (result === 'error' && player.error) {
-      // If we already got some audio, treat as finished.
-      if (!player.played.length) throw new Error('Audio stream failed');
+    // The entry is written to history only when the audio stream finishes, so
+    // poll for it instead of relying on the audio element's `ended` event.
+    let waited = 0;
+    while (waited < 120) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const items = await api('/api/history');
+      if (items.some(it => it.id === e.id)) break;
+      waited++;
     }
+    if (waited >= 120) throw new Error('Generation timed out');
     $('status').textContent = 'Done';
     loadHistory();
   } catch (e) {

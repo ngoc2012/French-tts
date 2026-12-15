@@ -78,9 +78,8 @@ def logout():
     return resp
 
 
-def _wav_header(sample_rate, channels=1, bits=16):
+def _wav_header(sample_rate, channels=1, bits=16, data_size=0x7FFFFFF0):
     # Use a large unknown size so browsers can play while streaming.
-    data_size = 0x7FFFFFF0
     byte_rate = sample_rate * channels * bits // 8
     block_align = channels * bits // 8
     import struct
@@ -136,7 +135,6 @@ def tts_stream(entry_id):
 
     def response_stream():
         import numpy as np
-        import struct
         total_samples = 0
         with _tts_lock:
             tts = get_tts()
@@ -154,13 +152,7 @@ def tts_stream(entry_id):
                 finally:
                     data_bytes = total_samples * 2
                     f.seek(0)
-                    byte_rate = sample_rate * 2
-                    f.write(struct.pack(
-                        "<4sI4sI4sIHHIIHH4sI",
-                        b"RIFF", 36 + data_bytes, b"WAVE",
-                        b"fmt ", 16, 1, 1, sample_rate, byte_rate, 2, 16,
-                        b"data", data_bytes,
-                    ))
+                    f.write(_wav_header(sample_rate, data_size=data_bytes))
 
         seconds = total_samples / sample_rate if sample_rate else 0
         entry = {
