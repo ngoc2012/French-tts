@@ -121,6 +121,25 @@ def history():
     return jsonify(load_history())
 
 
+@app.delete("/api/history/<entry_id>")
+def history_delete(entry_id):
+    user = clean_name(request.cookies.get("username"))
+    if not user:
+        return jsonify(error="Enter a name first"), 401
+    if not re.fullmatch(r"[a-f0-9]{12}", entry_id or ""):
+        return jsonify(error="Invalid id"), 400
+    with _hist_lock:
+        items = load_history()
+        new_items = [it for it in items if it.get("id") != entry_id]
+        if len(new_items) == len(items):
+            return jsonify(error="Not found"), 404
+        save_history(new_items)
+    audio_path = AUDIO / f"{entry_id}.wav"
+    if audio_path.exists():
+        audio_path.unlink()
+    return jsonify(ok=True)
+
+
 @app.get("/audio/<entry_id>.wav")
 def audio(entry_id):
     return send_from_directory(AUDIO, f"{entry_id}.wav", mimetype="audio/wav")

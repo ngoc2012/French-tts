@@ -35,10 +35,21 @@
   button { font: inherit; padding: .4rem .9rem; cursor: pointer; background: var(--btn); color: var(--text); border: 1px solid var(--input-border); border-radius: 6px; }
   button:hover:not(:disabled) { background: var(--btn-hover); }
   button:disabled { opacity: .5; cursor: default; }
+  .group { margin-top: 1rem; }
+  .group-title { margin: 0 0 .2rem; font-size: 1rem; }
   .item { border-top: 1px solid var(--line); padding: .7rem 0; }
   .who { font-weight: 600; }
   .meta { color: var(--muted); font-size: .85rem; }
   .item p { margin: .3rem 0; white-space: pre-wrap; }
+  .item p.clamped {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .item-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+  .delete, .expand { padding: .2rem .6rem; font-size: .85rem; }
+  .expand { margin-bottom: .3rem; }
   audio { width: 100%; margin-top: .4rem; }
   .status { margin-left: .7rem; color: var(--status); }
   .err { color: var(--err); margin-left: .5rem; }
@@ -118,17 +129,61 @@ async function loadHistory() {
   const box = $('history');
   box.replaceChildren();
   if (!items.length) { box.textContent = 'No audio yet.'; return; }
+
+  const groups = new Map();
   for (const it of items) {
-    const div = document.createElement('div');
-    div.className = 'item';
-    const audio = document.createElement('audio');
-    audio.controls = true;
-    audio.preload = 'none';
-    audio.src = `/audio/${it.id}.wav`;
-    // Entries made before voices existed were all Augustin.
-    div.append(el('div', 'who', it.user), el('div', 'meta', `${it.created} · ${it.voice || 'Augustin'} · ${it.seconds}s`),
-               el('p', '', it.text), audio);
-    box.append(div);
+    const name = it.user || 'Unknown';
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(it);
+  }
+
+  for (const [name, groupItems] of groups) {
+    const group = document.createElement('section');
+    group.className = 'group';
+    group.append(el('h3', 'group-title', name));
+
+    for (const it of groupItems) {
+      const div = document.createElement('div');
+      div.className = 'item';
+      const head = document.createElement('div');
+      head.className = 'item-head';
+      const info = document.createElement('div');
+      info.append(el('div', 'meta', `${it.created} · ${it.voice || 'Augustin'} · ${it.seconds}s`));
+      const del = el('button', 'delete', 'Delete');
+      del.type = 'button';
+      del.onclick = async () => {
+        if (!confirm('Delete this audio from history?')) return;
+        del.disabled = true;
+        try {
+          await api(`/api/history/${it.id}`, { method: 'DELETE' });
+          await loadHistory();
+        } catch (e) {
+          alert(e.message);
+          del.disabled = false;
+        }
+      };
+      head.append(info, del);
+      const text = el('p', 'clamped', it.text);
+      const expand = el('button', 'expand', 'Show more');
+      expand.type = 'button';
+      expand.hidden = true;
+      expand.onclick = () => {
+        const clamped = text.classList.toggle('clamped');
+        expand.textContent = clamped ? 'Show more' : 'Show less';
+      };
+      requestAnimationFrame(() => {
+        if (text.scrollHeight > text.clientHeight + 1) expand.hidden = false;
+      });
+      const audio = document.createElement('audio');
+      audio.controls = true;
+      audio.preload = 'none';
+      audio.src = `/audio/${it.id}.wav`;
+      // Entries made before voices existed were all Augustin.
+      div.append(head, text, expand, audio);
+      group.append(div);
+    }
+
+    box.append(group);
   }
 }
 
