@@ -210,10 +210,31 @@ $('speak').onclick = async () => {
   $('status').textContent = 'Generating…';
   try {
     const e = await api('/api/tts', { method: 'POST', body: JSON.stringify({ text, voice: $('voice').value }) });
-    $('player').src = `/audio/${e.id}.wav`;
-    $('player').hidden = false;
-    $('player').play().catch(() => {});
-    $('status').textContent = `Done (${e.seconds}s)`;
+    const player = $('player');
+    player.src = `/api/tts/${e.id}/stream`;
+    player.hidden = false;
+    player.load();
+    const playPromise = player.play();
+    if (playPromise) playPromise.catch(() => {});
+    $('status').textContent = 'Streaming…';
+
+    const done = new Promise((resolve) => {
+      const cleanup = () => {
+        player.removeEventListener('ended', onEnded);
+        player.removeEventListener('error', onError);
+      };
+      const onEnded = () => { cleanup(); resolve('ended'); };
+      const onError = () => { cleanup(); resolve('error'); };
+      player.addEventListener('ended', onEnded);
+      player.addEventListener('error', onError);
+    });
+
+    const result = await done;
+    if (result === 'error' && player.error) {
+      // If we already got some audio, treat as finished.
+      if (!player.played.length) throw new Error('Audio stream failed');
+    }
+    $('status').textContent = 'Done';
     loadHistory();
   } catch (e) {
     $('status').textContent = e.message;

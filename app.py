@@ -78,6 +78,24 @@ def logout():
     return resp
 
 
+def _wav_header(sample_rate, channels=1, bits=16):
+    # Use a large unknown size so browsers can play while streaming.
+    data_size = 0x7FFFFFF0
+    byte_rate = sample_rate * channels * bits // 8
+    block_align = channels * bits // 8
+    import struct
+    return struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF", 36 + data_size, b"WAVE",
+        b"fmt ", 16, 1, channels, sample_rate, byte_rate, block_align, bits,
+        b"data", data_size,
+    )
+
+
+_pending = {}
+_pending_lock = threading.Lock()
+
+
 @app.post("/api/tts")
 def tts_create():
     user = clean_name(request.cookies.get("username"))
@@ -92,22 +110,81 @@ def tts_create():
         return jsonify(error="Unknown voice"), 400
 
     entry_id = uuid.uuid4().hex[:12]
-    with _tts_lock:
-        seconds = get_tts().save(str(AUDIO / f"{entry_id}.wav"), text, voice=voice)
+    with _pending_lock:
+        _pending[entry_id] = {
+            "id": entry_id,
+            "user": user,
+            "text": text,
+            "voice": voice,
+            "created": datetime.now().isoformat(timespec="seconds"),
+        }
+    return jsonify({"id": entry_id})
 
-    entry = {
-        "id": entry_id,
-        "user": user,
-        "text": text,
-        "voice": voice,
-        "seconds": round(seconds, 2),
-        "created": datetime.now().isoformat(timespec="seconds"),
-    }
-    with _hist_lock:
-        items = load_history()
-        items.insert(0, entry)
-        save_history(items)
-    return jsonify(entry)
+
+@app.get("/api/tts/<entry_id>/stream")
+def tts_stream(entry_id):
+    with _pending_lock:
+        job = _pending.get(entry_id)
+    if not job:
+        # Allow replaying an already-saved entry as a normal file.
+        audio_path = AUDIO / f"{entry_id}.wav"
+        if audio_path.exists():
+            return send_from_directory(AUDIO, f"{entry_id}.wav", mimetype="audio/wav")
+        return jsonify(error="Unknown id"), 404
+
+    audio_path = AUDIO / f"{entry_id}.wav"
+
+    def response_stream():
+        import numpy as np
+        import struct
+        total_samples = 0
+        with _tts_lock:
+            tts = get_tts()
+            sample_rate = tts.sample_rate
+            yield _wav_header(sample_rate)
+            with open(audio_path, "wb") as f:
+                f.write(_wav_header(sample_rate))
+                try:
+                    for chunk in tts.stream(job["text"], voice=job["voice"]):
+                        pcm = (np.clip(chunk, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+                        total_samples += len(pcm) // 2
+                        f.write(pcm)
+                        f.flush()
+                        yield pcm
+                finally:
+                    data_bytes = total_samples * 2
+                    f.seek(0)
+                    byte_rate = sample_rate * 2
+                    f.write(struct.pack(
+                        "<4sI4sI4sIHHIIHH4sI",
+                        b"RIFF", 36 + data_bytes, b"WAVE",
+                        b"fmt ", 16, 1, 1, sample_rate, byte_rate, 2, 16,
+                        b"data", data_bytes,
+                    ))
+
+        seconds = total_samples / sample_rate if sample_rate else 0
+        entry = {
+            "id": job["id"],
+            "user": job["user"],
+            "text": job["text"],
+            "voice": job["voice"],
+            "seconds": round(seconds, 2),
+            "created": job["created"],
+        }
+        with _hist_lock:
+            items = load_history()
+            # Avoid duplicate if stream was retried.
+            if not any(it.get("id") == entry["id"] for it in items):
+                items.insert(0, entry)
+                save_history(items)
+        with _pending_lock:
+            _pending.pop(entry_id, None)
+
+    return app.response_class(response_stream(), headers={
+        "Content-Type": "audio/wav",
+        "Cache-Control": "no-store",
+        "X-Accel-Buffering": "no",
+    })
 
 
 @app.get("/api/voices")
